@@ -7,7 +7,7 @@
 <meta name="description" content="星を打ち合い、相手のブラックホールに吸い込ませよう！ 失点するほど重力が強まる宇宙ホッケー。PC・スマホでCPU戦と2人対戦が遊べます。">
 <title>STAR HOCKEY | スターホッケー</title>
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'%3E%3Cpath fill='%23ffdb46' d='M25 0L32 16L50 19L36 31L40 49L25 40L10 49L14 31L0 19L18 16Z'/%3E%3C/svg%3E">
-<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./style.css?v=3">
 </head>
 <body>
 <svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
@@ -75,9 +75,10 @@
     <div id="setup" class="controls">
       <button id="mode" class="secondary"><svg><use href="#bot"/></svg><span>CPU戦</span><svg><use href="#down"/></svg></button>
       <button id="start" class="primary"><svg><use href="#play"/></svg>ゲーム開始</button>
-      <button id="difficulty" class="secondary"><svg><use href="#level"/></svg><span>ふつう</span><svg><use href="#down"/></svg></button>
+      <button id="difficulty" class="secondary"><svg><use href="#level"/></svg><span>かんたん</span><svg><use href="#down"/></svg></button>
     </div>
     <div id="playing" class="controls" hidden>
+      <button id="lane" class="secondary" aria-label="守備ライン" aria-pressed="false">守備ライン<span>OFF</span></button>
       <button id="hold" class="secondary"><svg><use href="#pause"/></svg>一時停止</button>
     </div>
     <div class="hint" id="hint"></div>
@@ -91,6 +92,6 @@
     <div id="body"></div>
   </div>
 </dialog>
-<script defer src="./assets/game.js?v=2"></script>
+<script defer src="./assets/game.js?v=3"></script>
 </body>
 </html>

@@ -5,19 +5,28 @@ const CAP = 925;
 export const GOAL_TIME = 1.1;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const bot = {
-  easy:   {speed: 365, delay: 0.21, miss: 50, lead: 0.09},
-  normal: {speed: 500, delay: 0.15, miss: 34, lead: 0.09},
-  hard:   {speed: 600, delay: 0.11, miss: 22, lead: 0.07}
+  easy:   {speed: 235, delay: 0.32, miss: 64, lead: 0.12, front:650},
+  normal: {speed: 365, delay: 0.22, miss: 42, lead: 0.11, front:610},
+  hard:   {speed: 600, delay: 0.11, miss: 22, lead: 0.07, front:547}
 };
 
-function limitSpeed(p, minimum) {
+// Slowing velocity and acceleration together preserves the orbit through space.
+const modes = {
+  easy:   {pace:0.60, radius:46, preview:0.53, warning:1.1},
+  normal: {pace:0.76, radius:40, preview:0.32, warning:0.8},
+  hard:   {pace:1,    radius:34, preview:0,    warning:0},
+  duo:    {pace:0.76, radius:40, preview:0.32, warning:0.8}
+};
+
+function limitSpeed(p, minimum, pace) {
+  minimum *= pace;
   const length = Math.hypot(p.vx, p.vy);
   if (length < 1e-6) {
     p.vx = p.x < 500 ? -minimum : minimum;
     p.vy = 0;
     return;
   }
-  const ratio = clamp(length, minimum, CAP) / length;
+  const ratio = clamp(length, minimum, CAP * pace) / length;
   p.vx *= ratio;
   p.vy *= ratio;
 }
@@ -63,6 +72,19 @@ function orbit(i, level, t) {
 }
 
 export class Game {
+  get settings() {return modes[this.mode]}
+
+  // Keep the end of the serve guide in view during launch. A paddle contact
+  // invalidates the serve forecast, so then use the regular rally horizon.
+  get previewSeconds() {
+    const {pace, preview, warning} = this.settings;
+    if (this.state === 'serve') return this.timer <= warning ? 0.78 / pace : 0;
+    if (this.state !== 'play') return 0;
+    const level = this.score[this.puck.vx > 0 ? 0 : 1];
+    if (!preview) return level ? 0.10 + 0.135 * level : 0;
+    return Math.max(preview + 0.12 * level, this._guideUntil - this.time);
+  }
+
   constructor(random = Math.random) {
     this.random = random;
     this.mode = 'normal';
@@ -80,11 +102,13 @@ export class Game {
   }
 
   _place() {
+    const {radius} = this.settings;
+    const hard = this.mode === 'hard';
     this.pads = [
-      {x: 275, y: 322, r: 34, vx: 0, vy: 0},
-      {x: 725, y: 218, r: 34, vx: 0, vy: 0}
+      {x: hard?275:230, y: hard?322:250, r: radius, vx: 0, vy: 0},
+      {x: hard?725:770, y: hard?218:290, r: this.mode==='duo'?radius:34, vx: 0, vy: 0}
     ];
-    this.targets = this.pads.map(({x, y}) => ({x, y, r: 34}));
+    this.targets = this.pads.map(({x, y, r}) => ({x, y, r}));
     this.puck = {x: 500, y: 270, r: 24, vx: 0, vy: 0};
     this._lastHit = [-1, -1];
     this._lastWall = -1;
@@ -97,6 +121,7 @@ export class Game {
     this.reset();
     this.state = 'serve';
     this.timer = 2.4;
+    this._planServe();
   }
 
   aim(i, x, y) {
@@ -109,7 +134,7 @@ export class Game {
 
   goal(i, secondsAhead = 0) {
     const level = this.score[1 - i];
-    let y = orbit(i, level, this.time + secondsAhead);
+    let y = orbit(i, level, (this.time + secondsAhead)*this.settings.pace);
     if (this.state === 'goal' && i === this._toward) {
       const s = clamp(1 - (this.timer - secondsAhead) / GOAL_TIME, 0, 1);
       y = this._caughtY + (y - this._caughtY) * s * s * (3 - 2 * s);
@@ -120,11 +145,16 @@ export class Game {
     };
   }
 
-  _launch() {
-    // The player who conceded gets first touch on the following serve.
+  _planServe() {
     const angle = (this.random() * 2 - 1) * 0.75;
-    this.puck.vx = (this._toward ? 1 : -1) * 390 * Math.cos(angle);
-    this.puck.vy = 390 * Math.sin(angle);
+    const speed = 390 * this.settings.pace;
+    this.serveVelocity = {vx:(this._toward ? 1 : -1) * speed * Math.cos(angle),vy:speed*Math.sin(angle)};
+  }
+
+  _launch() {
+    // The cue and the serve use the same velocity, including its launch angle.
+    Object.assign(this.puck,this.serveVelocity);
+    this._guideUntil = this.time + 0.78 / this.settings.pace;
     this.state = 'play';
     this.timer = 0;
     this.onEvent('serve', {toward: this._toward});
@@ -163,7 +193,7 @@ export class Game {
     }
     const targetY = this.goal(0, (x - 74) / 680).y;
     const offset = 29 * (vy / (Math.hypot(p.vx, vy) || 1) - (targetY - y) / Math.max(300, x - 74));
-    const attack = x < 510 ? 727 : clamp(x + 36, 547, 847);
+    const attack = x < 510 ? 727 : clamp(x + 36, ai.front, 847);
     this.aim(1, attack, y + offset + error);
   }
 
@@ -178,18 +208,20 @@ export class Game {
     p.y = pad.y + ny * r;
     const approach = (pad.vx - p.vx) * nx + (pad.vy - p.vy) * ny;
     if (approach <= 0) return;
+    this._guideUntil = 0;
+    const pace = this.settings.pace;
     p.vx += 1.96 * approach * nx;
     p.vy += 1.96 * approach * ny;
-    limitSpeed(p, 310);
+    limitSpeed(p, 310, pace);
     if (this.time - this._lastHit[i] > 0.075) {
       this._lastHit[i] = this.time;
       // Both paddles crowding the centre can trap the star between them.
       // A small recoil after a rapid exchange opens a route out.
       if (this.time - this._lastHit[1 - i] < 0.14) {
         this._recoilUntil = this.time + 0.22;
-        if (Math.abs(p.vy) < 435) {
-          p.vy = p.y < 270 ? 435 : -435;
-          limitSpeed(p, 310);
+        if (Math.abs(p.vy) < 435 * pace) {
+          p.vy = (p.y < 270 ? 435 : -435) * pace;
+          limitSpeed(p, 310, pace);
         }
       }
       this.onEvent('hit', {i, x: p.x - nx * p.r, y: p.y - ny * p.r, speed: Math.hypot(p.vx, p.vy)});
@@ -197,6 +229,7 @@ export class Game {
   }
 
   _wall(p, live) {
+    const pace=this.settings.pace;
     const normal = contain(p);
     if (!normal) return;
     const {x, y} = normal;
@@ -205,8 +238,8 @@ export class Game {
       p.vx -= 1.985 * outward * x;
       p.vy -= 1.985 * outward * y;
       // Break perfectly vertical rallies that would never reach a goal.
-      if (Math.abs(p.vx) < 95) p.vx = Math.sign(p.vx || (p.x < 500 ? -1 : 1)) * 95;
-      limitSpeed(p, 280);
+      if (Math.abs(p.vx) < 95 * pace) p.vx = Math.sign(p.vx || (p.x < 500 ? -1 : 1)) * 95 * pace;
+      limitSpeed(p, 280, pace);
       if (live && this.time - this._lastWall > 0.06) {
         this._lastWall = this.time;
         this.onEvent('wall', {x: p.x + x * p.r, y: p.y + y * p.r, speed: Math.hypot(p.vx, p.vy)});
@@ -224,11 +257,11 @@ export class Game {
       pad.y = p.y + dy * multiple;
       confinePad(pad, i);
       const along = p.vy * x - p.vx * y;
-      if (Math.abs(along) < 275) {
-        const boost = Math.sign(along || 1) * 275 - along;
+      if (Math.abs(along) < 275 * pace) {
+        const boost = Math.sign(along || 1) * 275 * pace - along;
         p.vx -= y * boost;
         p.vy += x * boost;
-        limitSpeed(p, 280);
+        limitSpeed(p, 280, pace);
       }
     }
   }
@@ -253,7 +286,7 @@ export class Game {
       along += strength * facing * (facing > 0 ? 0.34 : 0.16);
       across += strength * (lateral + swirl);
     }
-    const turn = across * dt * (1 + Math.max(0, speed - 390) / 1000);
+    const turn = across * dt * (1 + Math.max(0, speed/this.settings.pace - 390) / 1000);
     p.vx += tx * along * dt - ty * turn;
     p.vy += ty * along * dt + tx * turn;
   }
@@ -261,10 +294,11 @@ export class Game {
   // Shared by the actual physics and the no-contact trajectory preview.
   _advance(p, dt, ahead, live) {
     const left = this.goal(0, ahead), right = this.goal(1, ahead);
-    this._gravity(p, dt, left, right);
-    p.vx *= 1 - 0.085 * dt;
-    p.vy *= 1 - 0.085 * dt;
-    limitSpeed(p, 275);
+    const pace = this.settings.pace;
+    this._gravity(p, dt*pace*pace, left, right);
+    p.vx *= 1 - 0.085 * dt * pace;
+    p.vy *= 1 - 0.085 * dt * pace;
+    limitSpeed(p, 275, pace);
     p.x += p.vx * dt;
     p.y += p.vy * dt;
     if (live) {
@@ -280,11 +314,14 @@ export class Game {
   predict(seconds) {
     const p = {...this.puck};
     const points = [{x: p.x, y: p.y}];
-    if (this.state !== 'play' || !Number.isFinite(seconds) || seconds <= 0) return points;
+    const serving = this.state === 'serve';
+    if ((!serving && this.state !== 'play') || !Number.isFinite(seconds) || seconds <= 0) return points;
+    const delay = serving ? this.timer : 0;
+    if (serving) Object.assign(p,this.serveVelocity);
     const steps = Math.ceil(seconds / STEP);
     for (let s = 1; s <= steps; s++) {
       const dt = s === steps ? seconds - (s - 1) * STEP : STEP;
-      const hit = this._advance(p, dt, Math.min(seconds, s * STEP), false);
+      const hit = this._advance(p, dt, delay+Math.min(seconds, s * STEP), false);
       if (s % 4 === 0 || s === steps || hit !== -1) points.push({x: p.x, y: p.y});
       if (hit !== -1) break;
     }
@@ -315,6 +352,7 @@ export class Game {
         this._place();
         this.state = 'serve';
         this.timer = 1.2;
+        this._planServe();
       }
       return;
     }
@@ -324,7 +362,7 @@ export class Game {
     for (let i = 0; i < 2; i++) {
       let target = this.targets[i];
       if (this.time < this._recoilUntil || this.state === 'serve') {
-        const clearance = this.state === 'serve' ? 60 : 124;
+        const clearance = this.state === 'serve' ? this.pads[i].r + this.puck.r + 2 : 124;
         target = {x: i ? Math.max(target.x, 500 + clearance) : Math.min(target.x, 500 - clearance), y: target.y};
       }
       movePad(this.pads[i], target, i && cpu ? cpu.speed : 1200, dt, i);

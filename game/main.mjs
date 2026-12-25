@@ -8,29 +8,36 @@ const game=new Game(),sound=new Sound(),arena=new Arena($('#rink'));
 const media=matchMedia('(max-aspect-ratio: 21/20)');
 const touch=matchMedia('(pointer: coarse)');
 const motion=matchMedia('(prefers-reduced-motion: reduce)');
-const keys=new Set(), fingers=new Map();
+const keys=new Set(), taps=new Set(), fingers=new Map();
 const modal=$('#dialog'), panel=$('#body'), board=$('.board');
 const names=['YOU','CPU'];
 const difficulties={easy:'かんたん',normal:'ふつう',hard:'むずかしい'};
-let level='normal',duo=false,menu='',lastTick=-1,last=0,elapsed=0,dirty=true;
+let level='easy',duo=false,menu='',lastTick=-1,last=0,elapsed=0,dirty=true;
+let mouseAim=null, lockLane=false;
 const live=()=>!['ready','over'].includes(game.state);
 const playable=()=>live()&&!modal.open;
 const say=text=>$('#announce').textContent=text;
 const action=(id,cb)=>$('#'+id).addEventListener('click',ev=>{
   ev.currentTarget.blur(); sound.unlock();cb();
 });
-function clearInput(){keys.clear();fingers.clear()}
+function clearInput(){keys.clear();taps.clear();fingers.clear();mouseAim=null}
+function aim(i,x,y){
+  game.aim(i,i===0&&game.lane?game.lane:x,y);
+}
 function resize(){
   const stage=$('.stage'), vertical=media.matches;
+  const rotated=arena.vertical!==vertical;
+  if(rotated&&playable())pause();
   const w=vertical?620:1080,h=vertical?1080:620;
   const factor=Math.min((stage.clientWidth*(vertical?1.025:.975))/w,stage.clientHeight*1.018/h);
   board.style.width=w*factor+'px';board.style.height=h*factor+'px';
   arena.resize(vertical,w*factor,h*factor);
   for(let i=0;i<2;i++){
     const q=game.pads[i];
-    arena.place($('#tag'+i),q.x+(vertical?68:0),q.y-(vertical?0:65));
+    arena.place($('#tag'+i),q.x+(vertical?q.r+34:0),q.y-(vertical?0:q.r+31));
   }
-  clearInput();dirty=true;
+  if(rotated)controlHint();
+  dirty=true;
 }
 function scores(){
   for(let i=0;i<2;i++){
@@ -42,6 +49,13 @@ function scores(){
   }
 }
 function controlHint(){
+  if(live()&&!duo){
+    const axis=arena.vertical?'左右':'上下';
+    $('#hint').innerHTML=icon(touch.matches?'drag':'mouse')+(game.lane?
+      (touch.matches?'自陣の好きな場所で'+axis+'にドラッグ':axis+'に移動して点線に合わせよう'):
+      '守備ラインをONにすると'+axis+'だけで操作');
+    return;
+  }
   const arrows='<span class="keys"><kbd>←</kbd><kbd>↑</kbd><kbd>↓</kbd><kbd>→</kbd></span>';
   const wasd='<span class="keys"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>';
   $('#hint').innerHTML=touch.matches?
@@ -49,8 +63,16 @@ function controlHint(){
     duo?'<b class="blue">1P</b>'+wasd+'<em>／</em><b class="pink">2P</b>'+arrows:
     icon('mouse')+'マウス移動<em>または</em>'+wasd+'で操作';
 }
+function updateLane(){
+  game.lane=lockLane&&!duo?(level==='hard'?275:230):null;
+  $('#lane').hidden=duo;
+  $('#lane').setAttribute('aria-pressed',String(!!game.lane));
+  $('#lane span').textContent=game.lane?'ON':'OFF';
+  controlHint();
+}
 function sync(){
   game.mode=duo?'duo':level;
+  if(game.state==='ready'){game.reset();resize()}
   names[0]=duo?'1P':'YOU';names[1]=duo?'2P':'CPU';
   $('#mode span').textContent=duo?'2人対戦':'CPU戦';
   $('#mode use').setAttribute('href',duo?'#group':'#bot');
@@ -58,7 +80,7 @@ function sync(){
   $('#difficulty span').textContent=duo?'操作方法':difficulties[level];
   $('#difficulty use').setAttribute('href',duo?'#drag':'#level');
   $('#difficulty svg:last-child').style.display=duo?'none':'';
-  $('#difficulty').setAttribute('aria-label',duo?'操作方法':'CPUの強さ　'+difficulties[level]);
+  $('#difficulty').setAttribute('aria-label',duo?'操作方法':'難易度　'+difficulties[level]);
   $('#mode').setAttribute('aria-label','対戦モード　'+(duo?'2人対戦':'CPU戦'));
   const ready=game.state==='ready';
   for(let i=0;i<2;i++){
@@ -69,7 +91,7 @@ function sync(){
   $('#app').dataset.screen=ready?'ready':'live';
   $('#goal').hidden=true;
   $('#countdown').hidden=true;
-  scores();controlHint();dirty=true;
+  scores();updateLane();dirty=true;
 }
 
 function dismiss(){
@@ -91,7 +113,7 @@ function start(){
   sync();sound.play('start');say('ゲーム開始。5点先取');
 }
 function home(){
-  dismiss();game.reset();arena.clear();sync();resize();sound.play('click');
+  dismiss();game.reset();arena.clear();sync();sound.play('click');
 }
 function pause(){
   if(!playable())return;
@@ -109,21 +131,23 @@ function rules(){
   sound.play('click');
   const guide=(symbol,title,desc)=>'<div class="guide">'+icon(symbol)+'<p><b>'+title+'</b>'+desc+'</p></div>';
   const side=arena.vertical?'下':'左';
-  const single='青いパドルがあなたの操作するパドルです。マウス移動、WASD、矢印キー、またはドラッグで動かします。';
+  const axis=arena.vertical?'左右':'上下';
+  const single='マウス、WASD、矢印キー、自陣のドラッグで移動。試合中に「守備ライン」をONにすると、'+axis+'だけで守れます。パドルから指を離した位置でも操作できます。';
   const multi='1P（青）はWASD、2P（ピンク）は矢印キーで操作。同じ画面の両陣地で同時にドラッグもできます。';
   show('rules','遊び方',
-    guide('play','5点先取で勝利','星はリンクの中央から重力でカーブします。金色の尾で曲がり方を見ながら打ち返し、相手のブラックホールに吸い込ませると1点です。')+
+    guide('play','5点先取で勝利','星を打ち返し、相手のブラックホールに吸い込ませると1点。パドルの端で打つと角度が変わります。')+
     guide('drag','青は'+side+'側からスタート',duo?multi:single)+
-    guide('swirl','失点すると自陣の重力がアップ','穴が大きくなって吸引力も強くなります。そのぶん動きはゆっくり規則的になり、飛んでくる星の予測線も長くなります。')+
+    guide('swirl','星の先に出る点線を狙おう','金色の尾は通った道、点線は重力と壁の反射を含む予測です。'+(game.mode==='hard'?'この難易度では失点後に点線が現れます。':'サーブの前から点線が見えます。'))+
+    guide('level','失点すると自陣の重力がアップ','穴が大きくなって吸引力が強まるほど、動きはゆっくり規則的になり、星の予測線も長くなります。')+
     '<button id="ok" class="primary">'+(live()?'一時停止に戻る':'OK')+'</button>');
   action('ok',closePanel);
 }
 function choose(mode){
   sound.play('click');
   const choices=mode?[['solo','CPU戦','1人でコンピューターと対戦'],['duo','2人対戦','同じ端末で2人プレイ']]:
-    [['easy','かんたん','ゆっくり反応するCPU'],['normal','ふつう','攻守のバランスが取れたCPU'],['hard','むずかしい','素早く星を打ち返すCPU']];
+    [['easy','かんたん','ゆっくり飛ぶ星と大きなパドル'],['normal','ふつう','少し速い星と短めの予測線'],['hard','むずかしい','高速の星。予測線は失点後から']];
   const current=mode?(duo?'duo':'solo'):level;
-  show('select',mode?'対戦モード':'CPUの強さ',choices.map(([value,title,help])=>
+  show('select',mode?'対戦モード':'難易度',choices.map(([value,title,help])=>
     '<button class="option '+(value===current?'selected':'')+'" data-value="'+value+'"><span>'+title+
     '<small>'+help+'</small></span>'+(value===current?icon('check'):'')+'</button>').join(''));
   for(const btn of panel.querySelectorAll('button'))btn.onclick=()=>{
@@ -157,6 +181,15 @@ game.onEvent=(type,data)=>{
 action('start',start);
 action('mode',()=>choose(true));
 action('difficulty',()=>duo?rules():choose(false));
+action('lane',()=>{
+  if(!playable()||duo)return;
+  lockLane=!lockLane;
+  updateLane();
+  const pad=game.pads[0];
+  aim(0,pad.x,pad.y);
+  say('守備ライン'+(lockLane?'オン':'オフ'));
+  sound.play('click');
+});
 action('hold',pause);action('rules',()=>{if(!modal.open)rules()});
 action('close',closePanel);
 modal.addEventListener('cancel',e=>{e.preventDefault();closePanel()});
@@ -188,14 +221,21 @@ rink.addEventListener('pointerdown',e=>{
   if(!playable()||e.button!==0)return;
   e.preventDefault();sound.unlock();
   const [x,y]=arena.fromScreen(e.clientX,e.clientY);
+  if(!duo&&x>500&&e.pointerType!=='mouse')return;
   const i=duo&&x>500?1:0;
   if([...fingers.values()].some(f=>f.i===i))return;
   rink.setPointerCapture(e.pointerId);
   const pad=game.pads[i];
-  const grab=e.pointerType==='touch'&&Math.hypot(pad.x-x,pad.y-y)<48;
+  // A drag just behind the paddle keeps it visible beyond the fingertip.
+  const behind=(pad.x-x)*(i?-1:1);
+  const reach=Math.min(135,52*1080/(arena.vertical?rink.clientHeight:rink.clientWidth));
+  const grab=!game.lane&&e.pointerType==='touch'&&(
+    Math.hypot(pad.x-x,pad.y-y)<pad.r+10 ||
+    (behind>=0&&behind<=reach&&Math.abs(y-pad.y)<pad.r+10));
   const dx=grab?pad.x-x:0,dy=grab?pad.y-y:0;
   fingers.set(e.pointerId,{i,dx,dy,x:x+dx,y:y+dy});
-  game.aim(i,x+dx,y+dy);
+  mouseAim=e.pointerType==='mouse'&&!duo?{x,y}:null;
+  aim(i,x+dx,y+dy);
 });
 rink.addEventListener('pointermove',e=>{
   if(!playable())return;
@@ -203,10 +243,15 @@ rink.addEventListener('pointermove',e=>{
   const finger=fingers.get(e.pointerId);
   if(finger) {
     finger.x=x+finger.dx;finger.y=y+finger.dy;
-    game.aim(finger.i,finger.x,finger.y);
+    if(e.pointerType==='mouse'&&!duo)mouseAim={x,y};
+    aim(finger.i,finger.x,finger.y);
   }
-  else if(e.pointerType==='mouse'&&!duo&&!fingers.size) game.aim(0,x,y);
+  else if(e.pointerType==='mouse'&&!duo&&!fingers.size) {
+    mouseAim={x,y};
+    aim(0,x,y);
+  }
 });
+rink.addEventListener('pointerleave',e=>{if(e.pointerType==='mouse')mouseAim=null});
 for(const ev of ['pointerup','pointercancel','lostpointercapture'])
   rink.addEventListener(ev,e=>fingers.delete(e.pointerId));
 rink.addEventListener('contextmenu',e=>e.preventDefault());
@@ -220,7 +265,13 @@ window.addEventListener('keydown',e=>{
   }
   if(e.target.closest?.('button')&&['Space','Enter'].includes(e.code))return;
   if([...wasd,...arrows].includes(e.code)){
-    e.preventDefault();keys.add(e.code);return;
+    e.preventDefault();
+    if(playable()){
+      mouseAim=null;
+      if(!e.repeat)taps.add(e.code);
+      keys.add(e.code);
+    }
+    return;
   }
   if(e.repeat)return;
   if(['Space','Enter'].includes(e.code)&&game.state==='ready'){
@@ -231,12 +282,13 @@ window.addEventListener('keydown',e=>{
 });
 window.addEventListener('keyup',e=>keys.delete(e.code));
 function keyboard(i,codes,step){
-  const [a,d,w,s]=codes.map(code=>Number(keys.has(code)));
+  const [a,d,w,s]=codes.map(code=>Number(keys.has(code)||taps.has(code)));
   let x=d-a,y=s-w;
-  if(!x&&!y)return;
   if(arena.vertical)[x,y]=[-y,x];
+  if(game.lane)x=0;
+  if(!x&&!y)return;
   const scale=920*step/Math.hypot(x,y),p=game.pads[i];
-  game.aim(i,p.x+x*scale,p.y+y*scale);
+  aim(i,p.x+x*scale,p.y+y*scale);
 }
 window.addEventListener('blur',()=>{clearInput();pause()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden)pause()});
@@ -255,14 +307,16 @@ function frame(now){
   if(active){
     elapsed+=dt;
     while(elapsed>=step&&playable()){
-      if(keys.size){
+      if(keys.size||taps.size){
         keyboard(0,wasd,step);
         keyboard(duo?1:0,arrows,step);
+        taps.clear();
       }
       const previous=game.state;
       game.step(step);
       if(previous==='goal'&&game.state==='serve'){
-        for(const {i,x,y} of fingers.values())game.aim(i,x,y);
+        if(mouseAim)aim(0,mouseAim.x,mouseAim.y);
+        for(const {i,x,y} of fingers.values())aim(i,x,y);
         arena.angle=0;
       }
       arena.sample(game);
@@ -279,4 +333,4 @@ function frame(now){
   }
   arena.render(game,modal.open?0:dt);dirty=false;
 }
-sync();resize();requestAnimationFrame(frame);
+sync();requestAnimationFrame(frame);

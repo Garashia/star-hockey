@@ -209,8 +209,10 @@ export class Arena {
       hole.x=g.x;hole.y=g.y;hole.w=hole.h=g.r*6*scale;
       hole.angle=turn+.055*Math.sin(t*1.6+i*PI);
       this.sync(hole);
-      Object.assign(this.pads[i],{x:pad.x,y:pad.y,w:140+this.flare[i]*12,h:140+this.flare[i]*12});
-      Object.assign(b,{x:pad.x,y:pad.y,w:160,h:160,alpha:this.flare[i]*.8});
+      const diameter=140*pad.r/34+this.flare[i]*12;
+      Object.assign(this.pads[i],{x:pad.x,y:pad.y,w:diameter,h:diameter});
+      const halo=160*pad.r/34;
+      Object.assign(b,{x:pad.x,y:pad.y,w:halo,h:halo,alpha:this.flare[i]*.8});
       this.sync(b);
     }
     for(let i=0;i<2;i++){
@@ -224,16 +226,22 @@ export class Arena {
         this.particle(x,y,3+f*11,2+j%4,j%3?color[i]:ice[i],Math.sin(f*PI)*.9,a+PI/2);
       }
     }
-    if(game.state==='play'){
-      // The player defending the destination gets more advance warning at higher gravity.
-      const side=+(p.vx>0),level=game.score[1-side];
-      if(level){
-        const path=game.predict(.10+.135*level);
-        for(let k=2;k<path.length;k++){
-          const q=path[k];
-          if((q.x>500)!==Boolean(side))continue;
-          this.particle(q.x,q.y,8,8,ice[side],1-k/path.length*.56);
-        }
+    if(game.lane && game.state!=='ready'){
+      for(let y=14;y<=526;y+=16)this.particle(game.lane,y,5,21,color[0],.69);
+    }
+    const horizon=game.previewSeconds;
+    if(horizon){
+      // A dotted, contact-free forecast uses the same goal motion and gravity as live play.
+      const cue=game.state==='serve',side=+((cue?game.serveVelocity:p).vx>0);
+      const path=game.predict(horizon);
+      let last=p;
+      for(let k=1;k<path.length;k++){
+        const q=path[k];
+        if((q.x>500)!==Boolean(side))continue;
+        if(Math.hypot(q.x-last.x,q.y-last.y)<(last===p?35:14))continue;
+        const size=cue?13:11;
+        this.particle(q.x,q.y,size,size,ice[side],1-k/path.length*(cue ? .15 : .32));
+        last=q;
       }
     }
     this.drawTrail(star.scale);

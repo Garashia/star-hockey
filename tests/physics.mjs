@@ -9,9 +9,9 @@ function seeded(seed) {
 function near(a, b) {
   assert.ok(Math.abs(a - b) < 1e-6, `${a} is not close to ${b}`);
 }
-function rally() {
+function rally(mode = 'hard') {
   const g = new Game(() => 0.5);
-  g.mode = 'duo';
+  g.mode = mode;
   g.start();
   g.step(2.4);
   return g;
@@ -42,10 +42,11 @@ test('ready pose, countdown, launch and simultaneous inputs', () => {
   near(game.timer, 0.4);
   near(game.puck.x, 500);
   near(game.puck.y, 270);
-  assert.ok(game.pads[0].x <= 466);
-  assert.ok(game.pads[1].x >= 534);
-  near(game.pads[0].y, 34);
-  near(game.pads[1].y, 506);
+  for (const [i, pad] of game.pads.entries()) {
+    assert.equal(pad.r, 40);
+    near(pad.y, i ? 540 - pad.r : pad.r);
+    assert.ok((pad.x - 500) * (i ? 1 : -1) >= pad.r + game.puck.r);
+  }
   game.step(0.4);
   assert.equal(game.state, 'play');
   assert.ok(game.puck.vx < 0);
@@ -54,9 +55,75 @@ test('ready pose, countdown, launch and simultaneous inputs', () => {
   assert.equal(game.state, 'play');
 });
 
+const profiles = [
+  // mode, fraction of full speed, human radius, guide duration, serve warning
+  ['easy', 0.60, 46, 0.53, 1.1],
+  ['normal', 0.76, 40, 0.32, 0.8],
+  ['hard', 1, 34, 0, 0],
+  ['duo', 0.76, 40, 0.32, 0.8]
+];
+
+test('mode changes apply to both the next serve and the next full-speed strike', () => {
+  const game = new Game(() => 0.5);
+  for (const [mode, pace, radius, preview, warning] of profiles) {
+    game.mode = mode;
+    game.reset();
+    game.start();
+    assert.deepEqual(game.settings, {pace, radius, preview, warning});
+    assert.equal(game.pads[0].r, radius);
+    assert.equal(game.pads[1].r, mode === 'duo' ? radius : 34);
+    game.step(2.4);
+    near(Math.hypot(game.puck.vx, game.puck.vy), 390 * pace);
+    let strike;
+    game.onEvent = (type, data) => {
+      if (type === 'hit' && data.i === 0) strike = data;
+    };
+    game.aim(0, 480, 270);
+    game.step(0.21);
+    assert.ok(strike && game.puck.vx > 0, mode);
+    near(strike.speed, 925 * pace);
+    assert.ok(Math.hypot(game.puck.vx, game.puck.vy) <= 925 * pace + 1e-6);
+  }
+});
+
+test('the countdown guide follows the actual serve, including after either side concedes', () => {
+  for (const [mode] of profiles) {
+    const game = new Game(seeded(912));
+    game.mode = mode;
+    game.start();
+    for (const [round, side] of [0, 1, 0].entries()) {
+      if (round) {
+        sink(game, side);
+        game.step(1.1);
+      }
+      assert.equal(game.state, 'serve');
+      // Keep the predicted section clear of paddles.
+      game.aim(0, 60, 480);
+      game.aim(1, 940, 60);
+      const length = game.timer;
+      const before = JSON.stringify(game);
+      const guide = game.predict(0.4);
+      assert.equal(guide.length, 13);
+      assert.equal(JSON.stringify(game), before);
+      game.step(length / 2);
+      const later = game.predict(0.4);
+      game.step(length / 2);
+      assert.equal(game.state, 'play');
+      assert.equal(game.puck.vx > 0, Boolean(side));
+      for (const [k, point] of guide.entries()) {
+        if (k) game.step(1 / 30);
+        near(later[k].x, point.x);
+        near(later[k].y, point.y);
+        near(game.puck.x, point.x);
+        near(game.puck.y, point.y);
+      }
+    }
+  }
+});
+
 test('each capture grows only the conceding core and the fifth goal ends the match', () => {
   for (const side of [0, 1]) {
-    const game = rally();
+    const game = rally('duo');
     const events = [];
     game.onEvent = (type, data) => events.push({type, ...data});
     for (let point = 1; point <= 5; point++) {
@@ -113,20 +180,29 @@ test('growth increases actual acceleration and reduces vertical travel and speed
   }
 });
 
-test('central serves and fast straight shots bend by at least a puck radius in either direction', () => {
-  for (const speed of [390, 900]) {
-    for (const sign of [-1, 1]) {
-      const game = rally();
-      game.puck.vx = sign * speed;
-      game.puck.vy = 0;
-      for (const i of [0, 1]) game.aim(i, i ? 900 : 100, 480);
-      const events = [];
-      game.onEvent = type => events.push(type);
-      game.step(0.32);
-      assert.deepEqual(events, []);
-      assert.ok((game.puck.x - 500) * sign > 100);
-      assert.ok((game.puck.y - 270) * sign > game.puck.r);
-      assert.ok(game.puck.vy * sign > 100);
+test('central serves and fast straight shots bend by at least a puck radius at every pace', () => {
+  for (const [mode, pace] of profiles) {
+    for (const speed of [390, 900]) {
+      for (const sign of [-1, 1]) {
+        const game = new Game(() => 0.5);
+        game.mode = mode;
+        game.start();
+        game.aim(0, 60, 480);
+        game.aim(1, 940, 60);
+        game.step(2.4);
+        game.puck.vx = sign * speed * pace;
+        game.puck.vy = 0;
+        const events = [];
+        game.onEvent = type => events.push(type);
+        // Compare similar travel distances, preserving the original 0.32 s
+        // hard-mode check. Slower serves start at a different orbital phase.
+        const duration = speed === 390 && pace < 1 ? 0.36 : 0.32;
+        game.step(duration / pace);
+        assert.deepEqual(events, []);
+        assert.ok((game.puck.x - 500) * sign > 100, mode);
+        assert.ok((game.puck.y - 270) * sign > game.puck.r, mode);
+        assert.ok(game.puck.vy * sign > 100 * pace, mode);
+      }
     }
   }
 });
@@ -199,7 +275,7 @@ test('striking the star transfers momentum and a centre-line squeeze releases it
   squeeze.aim(1, 500, 270);
   squeeze.step(2.4);
   let excursion = 0;
-  for (let i = 0; i < 120; i++) {
+  for (let i = 0; i < Math.ceil(120 / squeeze.settings.pace); i++) {
     squeeze.step(1 / 120);
     excursion = Math.max(excursion, Math.abs(squeeze.puck.x - 500));
   }
@@ -218,11 +294,38 @@ test('seeded CPU matches finish with the puck in bounds under repeated drag inpu
         game.step(1 / 120);
         const {x, y, r, vx, vy} = game.puck;
         assert.ok(x >= r && x <= 1000 - r && y >= r && y <= 540 - r, JSON.stringify(game.puck));
-        assert.ok(Math.hypot(vx, vy) <= 925.000001);
+        assert.ok(Math.hypot(vx, vy) <= 925 * game.settings.pace + 1e-6);
       }
       assert.equal(game.state, 'over');
       assert.equal(Math.max(...game.score), 5);
       assert.ok(Math.min(...game.score) < 5);
+    }
+  }
+});
+
+test('a launch keeps its guide, strikes reset it, and conceding extends the rally preview', () => {
+  for (const [mode, , , base, warning] of profiles) {
+    const game = new Game(() => 0.5);
+    game.mode = mode;
+    game.start();
+    assert.equal(game.previewSeconds, 0);
+    game.step(2.3);
+    const before = game.previewSeconds;
+    assert.equal(before > 0, warning > 0);
+    game.step(0.1);
+    near(game.previewSeconds, before);
+    game.aim(0, 480, 270);
+    game.step(0.21);
+    assert.ok(game.puck.vx > 0);
+    near(game.previewSeconds, base);
+    for (const side of [0, 1]) {
+      game.puck.vx = side ? 400 : -400;
+      game.score = [0, 0];
+      for (let i = 1; i <= 4; i++) {
+        const last = game.previewSeconds;
+        game.score[1 - side] = i;
+        assert.ok(game.previewSeconds > last);
+      }
     }
   }
 });
