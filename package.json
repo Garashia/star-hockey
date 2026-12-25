@@ -1,0 +1,11 @@
+{
+  "name":"star-hockey",
+  "version":"1.0.0",
+  "private":true,
+  "scripts":{
+    "build":"esbuild game/main.mjs --bundle --target=es2020 --legal-comments=inline --minify --outfile=assets/game.js",
+    "test":"node --test tests/physics.mjs"
+  },
+  "dependencies":{"three":"0.180.0"},
+  "devDependencies":{"esbuild":"0.28.2"}
+}

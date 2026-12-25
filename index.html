@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#050922">
+<meta name="description" content="星を打ち合い、相手のブラックホールに吸い込ませよう！ 失点するほど重力が強まる宇宙ホッケー。PC・スマホでCPU戦と2人対戦が遊べます。">
+<title>STAR HOCKEY | スターホッケー</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 50 50'%3E%3Cpath fill='%23ffdb46' d='M25 0L32 16L50 19L36 31L40 49L25 40L10 49L14 31L0 19L18 16Z'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+<svg class="defs" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke="none" d="M5 4a1.7 1.7 0 0 1 2.6-1.5l14 8a1.75 1.75 0 0 1 0 3l-14 8A1.7 1.7 0 0 1 5 20z"/></symbol>
+  <symbol id="person" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M4 21v-2c0-7.4 16-7.4 16 0v2z"/></symbol>
+  <symbol id="bot" viewBox="0 0 24 24"><rect x="3" y="6.8" width="18" height="13" rx="4"/><path d="M12 3v3M1 12v3m22-3v3M8.5 12.2v2.1m7-2.1v2.1"/><circle cx="12" cy="2.7" r="1"/></symbol>
+  <symbol id="group" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21v-2c0-7.5 14-7.5 14 0v2m0-17a4 4 0 0 1 0 8m2 2c3 1 4 2.5 4 5v2"/></symbol>
+  <symbol id="volume" viewBox="0 0 24 24"><path d="M11 4 5.5 9H2v6h3.5l5.5 5zM15 8c2 2 2 6 0 8m3-11c4.7 4.5 4.7 9.5 0 14"/></symbol>
+  <symbol id="mute" viewBox="0 0 24 24"><path d="M11 4 5.5 9H2v6h3.5l5.5 5zM16 9l6 6m0-6-6 6"/></symbol>
+  <symbol id="expand" viewBox="0 0 24 24"><path d="M3 9V4h5m8 0h5v5m0 6v5h-5m-8 0H3v-5"/></symbol>
+  <symbol id="shrink" viewBox="0 0 24 24"><path d="M3 9h5V4m8 0v5h5m0 6h-5v5m-8 0v-5H3"/></symbol>
+  <symbol id="help" viewBox="0 0 24 24"><path d="M7.3 7a4.7 4.3 0 0 1 9.4.3c0 3.7-4.7 3.5-4.7 7.1M12 19.4v.1" stroke-width="2.65"/></symbol>
+  <symbol id="down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6" stroke-width="2.5"/></symbol>
+  <symbol id="xmark" viewBox="0 0 24 24"><path d="m6 6 12 12m0-12L6 18"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path d="M8 5v14m8-14v14" stroke-width="4.8"/></symbol>
+  <symbol id="level" viewBox="0 0 24 24"><path d="M5 19v-3m7 3v-9m7 9V4" stroke-width="4" stroke-linecap="square"/></symbol>
+  <symbol id="mouse" viewBox="0 0 24 24"><rect x="5" y="1.8" width="14" height="20.4" rx="7"/><path d="M12 6v4"/></symbol>
+  <symbol id="drag" viewBox="0 0 24 24"><path d="M9 13V4a2 2 0 0 1 4 0v6l5 1a4 4 0 0 1 3 4v2c0 3-2 5-5 5h-5c-1.4 0-2.8-.8-4-2l-5-6c-.6-1.2.8-2.9 2.5-2L9 15"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m4 13 5 5L20 6" stroke-width="3"/></symbol>
+  <symbol id="swirl" viewBox="0 0 24 24"><path d="M22 11c-1.5-8-14-8-14 1a4 4 0 0 0 8 0c0-2-1.8-4-4-4M2 13c1.5 8 14 8 14-1M2 9C4 3 9 1 14 2m8 13c-2 6-7 8-12 7"/></symbol>
+</svg>
+<main id="app" data-screen="ready">
+  <header>
+    <h1 aria-label="STAR HOCKEY">
+      <svg viewBox="0 0 78 60" aria-hidden="true" class="brand-icon">
+        <defs><linearGradient id="shine" x2=".3" y2="1"><stop stop-color="#fffec3"/><stop offset=".53" stop-color="#ffe447"/><stop offset="1" stop-color="#ffa620"/></linearGradient></defs>
+        <path fill="#56ddff" d="M39 19 1 22l38 5zm-6 12L5 37l31 1zm-4 10L9 51l21-4z"/>
+        <path fill="url(#shine)" d="m55 2 4 17 18 2-16 13 1 18-14-9-19 12 8-20-13-12 21-3z"/>
+        <path fill="#fff" d="m55 2-4 25-27-4 21-3zM29 55l22-28-3 16z" opacity=".76"/>
+      </svg>
+      <span>STAR <b>HOCKEY</b></span>
+    </h1>
+    <section class="scores" aria-label="スコア">
+      <div class="team blue">
+        <div class="team-info">
+          <div class="name"><svg><use href="#person"/></svg><span id="name0">YOU</span></div>
+          <div class="gravity"><span>重力</span><div class="meter" id="meter0"></div></div>
+        </div>
+        <strong id="score0">0</strong>
+      </div>
+      <div class="versus"><b>VS</b><span>5点先取</span></div>
+      <div class="team pink">
+        <strong id="score1">0</strong>
+        <div class="team-info">
+          <div class="name"><svg><use id="enemy" href="#bot"/></svg><span id="name1">CPU</span></div>
+          <div class="gravity"><span>重力</span><div class="meter" id="meter1"></div></div>
+        </div>
+      </div>
+    </section>
+    <div class="tools">
+      <button class="circle" id="audio" title="効果音をオフにする" aria-label="効果音をオフにする"><svg><use href="#volume"/></svg></button>
+      <button class="circle" id="full" title="全画面表示" aria-label="全画面表示"><svg><use href="#expand"/></svg></button>
+      <button class="circle" id="rules" title="遊び方" aria-label="遊び方"><svg><use href="#help"/></svg></button>
+    </div>
+  </header>
+  <div class="stage">
+    <div class="board">
+      <canvas id="rink" aria-label="スターホッケーのリンク。青のパドルで星を打ち返してください。"></canvas>
+      <div class="tag blue" id="tag0">YOU</div><div class="tag pink" id="tag1">CPU</div>
+      <div class="countdown" id="countdown" hidden></div>
+      <div class="goal" id="goal" hidden><b>GOAL!</b><span></span></div>
+    </div>
+  </div>
+  <footer>
+    <div id="setup" class="controls">
+      <button id="mode" class="secondary"><svg><use href="#bot"/></svg><span>CPU戦</span><svg><use href="#down"/></svg></button>
+      <button id="start" class="primary"><svg><use href="#play"/></svg>ゲーム開始</button>
+      <button id="difficulty" class="secondary"><svg><use href="#level"/></svg><span>ふつう</span><svg><use href="#down"/></svg></button>
+    </div>
+    <div id="playing" class="controls" hidden>
+      <button id="hold" class="secondary"><svg><use href="#pause"/></svg>一時停止</button>
+    </div>
+    <div class="hint" id="hint"></div>
+  </footer>
+  <div id="announce" role="status" aria-live="polite" class="sr-only"></div>
+</main>
+<dialog id="dialog" aria-labelledby="panelTitle">
+  <div class="panel">
+    <button id="close" class="circle" aria-label="閉じる"><svg><use href="#xmark"/></svg></button>
+    <h2 id="panelTitle"></h2>
+    <div id="body"></div>
+  </div>
+</dialog>
+<script defer src="./assets/game.js"></script>
+</body>
+</html>
