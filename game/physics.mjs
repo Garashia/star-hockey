@@ -2,7 +2,7 @@
 // Coordinates, velocities and accelerations use table units and seconds.
 const STEP = 1 / 120;
 const CAP = 925;
-const GOAL_TIME = 1.1;
+export const GOAL_TIME = 1.1;
 const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
 const bot = {
   easy:   {speed: 365, delay: 0.21, miss: 50, lead: 0.09},
@@ -116,7 +116,7 @@ export class Game {
     }
     return {
       x: i ? 926 : 74, y,
-      r: 42 + level * 6, range: 218 + level * 18, power: 850 + level * 330
+      r: 42 + level * 6, range: 690 + level * 18, power: 1450 + level * 255
     };
   }
 
@@ -132,13 +132,14 @@ export class Game {
 
   _capture(i) {
     const g = this.goal(i);
+    const entry = {...this.puck};
     this._caughtY = g.y;
     this._toward = i;
     this.score[1 - i]++;
     this.state = 'goal';
     this.timer = GOAL_TIME;
     Object.assign(this.puck, {x: g.x, y: g.y, vx: 0, vy: 0});
-    this.onEvent('goal', {scorer: 1 - i, conceded: i, x: g.x, y: g.y});
+    this.onEvent('goal', {scorer: 1 - i, conceded: i, x: g.x, y: g.y, entry});
   }
 
   _think(ai) {
@@ -232,17 +233,35 @@ export class Game {
     }
   }
 
+  // Both moving fields overlap across midfield. Work in the star's local
+  // frame so gravity can curve a fast return without killing its momentum.
+  _gravity(p, dt, left, right) {
+    const speed = Math.hypot(p.vx, p.vy) || 1;
+    const tx = p.vx / speed, ty = p.vy / speed;
+    let along = 0, across = 0;
+    for (const g of [left, right]) {
+      const dx = g.x - p.x, dy = g.y - p.y;
+      const d = Math.hypot(dx, dy);
+      if (d >= g.range || d < 1e-6) continue;
+      const strength = g.power * clamp((g.range - d) / (g.range - g.r), 0, 1) ** 1.25;
+      const facing = (dx * tx + dy * ty) / d;
+      const lateral = (dy * tx - dx * ty) / d;
+      // The outer rotating flow bends even a head-on shot. Inside the
+      // disk the spin fades out, so the core can pull a near miss back in.
+      const outer = clamp((d - g.r) / 315, 0, 1);
+      const swirl = outer * outer * (3 - 2 * outer) * Math.max(0, facing) ** 2;
+      along += strength * facing * (facing > 0 ? 0.34 : 0.16);
+      across += strength * (lateral + swirl);
+    }
+    const turn = across * dt * (1 + Math.max(0, speed - 390) / 1000);
+    p.vx += tx * along * dt - ty * turn;
+    p.vy += ty * along * dt + tx * turn;
+  }
+
   // Shared by the actual physics and the no-contact trajectory preview.
   _advance(p, dt, ahead, live) {
-    const i = p.x > 500 ? 1 : 0;
-    const g = this.goal(i, ahead);
-    const dx = g.x - p.x, dy = g.y - p.y;
-    const d = Math.hypot(dx, dy);
-    if (d < g.range && d > 0) {
-      const pull = g.power * (1 - (d - g.r) / (g.range - g.r)) * dt / d;
-      p.vx += dx * pull;
-      p.vy += dy * pull;
-    }
+    const left = this.goal(0, ahead), right = this.goal(1, ahead);
+    this._gravity(p, dt, left, right);
     p.vx *= 1 - 0.085 * dt;
     p.vy *= 1 - 0.085 * dt;
     limitSpeed(p, 275);
@@ -253,6 +272,8 @@ export class Game {
       this._hit(1);
     }
     this._wall(p, live);
+    const i = p.x > 500 ? 1 : 0;
+    const g = i ? right : left;
     return Math.hypot(g.x - p.x, g.y - p.y) < g.r + p.r * 0.32 ? i : -1;
   }
 

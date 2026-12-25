@@ -33,7 +33,7 @@ test('ready pose, countdown, launch and simultaneous inputs', () => {
   game.step(20);
   assert.equal(game.time, 0);
   assert.equal(game.state, 'ready');
-  assert.deepEqual(game.goal(0), {x: 74, y: 270, r: 42, range: 218, power: 850});
+  assert.deepEqual(game.goal(0), {x: 74, y: 270, r: 42, range: 690, power: 1450});
   game.start();
   game.aim(0, 900, -100);
   game.aim(1, -20, 1000);
@@ -113,6 +113,54 @@ test('growth increases actual acceleration and reduces vertical travel and speed
   }
 });
 
+test('central serves and fast straight shots bend by at least a puck radius in either direction', () => {
+  for (const speed of [390, 900]) {
+    for (const sign of [-1, 1]) {
+      const game = rally();
+      game.puck.vx = sign * speed;
+      game.puck.vy = 0;
+      for (const i of [0, 1]) game.aim(i, i ? 900 : 100, 480);
+      const events = [];
+      game.onEvent = type => events.push(type);
+      game.step(0.32);
+      assert.deepEqual(events, []);
+      assert.ok((game.puck.x - 500) * sign > 100);
+      assert.ok((game.puck.y - 270) * sign > game.puck.r);
+      assert.ok(game.puck.vy * sign > 100);
+    }
+  }
+});
+
+test('a close pass hooks back toward the moving hole before hitting the wall', () => {
+  const game = rally();
+  const events = [];
+  game.onEvent = type => events.push(type);
+  game.aim(0, 275, 410);
+  game.step(0.6);
+  assert.ok(game.puck.vy < -100);
+  game.step(0.4);
+  assert.deepEqual(events, []);
+  assert.ok(game.puck.vy > 150);
+  assert.ok(game.puck.y < game.goal(0).y);
+  game.step(0.3);
+  assert.deepEqual(events, ['wall', 'goal']);
+});
+
+test('both holes shape the trajectory before the star crosses midfield', () => {
+  const fly = (blue, pink) => {
+    const game = rally();
+    game.score = [pink, blue];
+    Object.assign(game.puck, {x: 470, y: 160, vx: -400, vy: 0});
+    game.step(0.15);
+    return game.puck;
+  };
+  const initial = fly(0, 0);
+  for (const changed of [fly(4, 0), fly(0, 4)]) {
+    assert.ok(changed.x < 500);
+    assert.ok(Math.hypot(changed.vx - initial.vx, changed.vy - initial.vy) > 10);
+  }
+});
+
 test('forecast follows a real rebound and curved flight without mutating the game', () => {
   const game = rally();
   game.score[1] = 3;
@@ -130,7 +178,7 @@ test('forecast follows a real rebound and curved flight without mutating the gam
     near(game.puck.x, point.x);
     near(game.puck.y, point.y);
   }
-  assert.deepEqual(events, ['wall']);
+  assert.deepEqual(events, ['wall', 'wall']);
 });
 
 test('striking the star transfers momentum and a centre-line squeeze releases it', () => {

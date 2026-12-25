@@ -1,11 +1,13 @@
 import * as T from 'three';
 import {makeHole} from './holes.mjs';
 import {makeTable, makePad, makeStar, makeGlow} from './art.mjs';
+import {GOAL_TIME} from './physics.mjs';
 
 const W=1080,H=620, PI=Math.PI, TAU=2*PI;
 const color=['#42f3ff','#ff4da1'], ice=['#b7fbff','#ffadd4'];
 const clamp=(t)=>Math.max(0,Math.min(t,1));
 const unit=new T.PlaneGeometry(1,1);
+const FALL_TIME=.40, TRAIL_SAMPLES=65;
 
 function sparkTexture(){
   const el=document.createElement('canvas');
@@ -92,12 +94,17 @@ export class Arena {
     el.style.left=(p[0]*100)+'%';el.style.top=(p[1]*100)+'%';
   }
   clear(){
-    this.trail.length=this.parts.length=0;this.angle=0;this.flare=[0,0];
+    this.trail.length=this.parts.length=0;this.angle=0;this.flare=[0,0];this.infall=null;
   }
   burst(type,data) {
     const n=type==='goal'?90:type==='hit'?25:13;
     if(type==='hit') this.flare[data.i]=1;
-    if(type==='goal') this.flare[data.conceded]=1;
+    if(type==='goal'){
+      this.flare[data.conceded]=1;
+      const q=data.entry,dx=q.x-data.x,dy=q.y-data.y;
+      this.infall={r:Math.hypot(dx,dy),a:Math.atan2(dy,dx),
+        spin:Math.sign(dx*q.vy-dy*q.vx)||-1};
+    }
     for(let i=0;i<n;i++){
       const a=Math.random()*TAU;
       const speed=(Math.random()*.8+.2)*(n===90?470:320);
@@ -106,12 +113,44 @@ export class Arena {
         color:i%3===0?'#fffad6':i%3===1?'#ffbc23':color[data.i??data.conceded??+(data.x>500)],life,ttl:life});
     }
   }
-  sample(game){
-    if(game.state!=='play'){this.trail.length=0;return}
+  // Once the goal has been counted, continue from the actual point of
+  // entry, preserving the direction of the star's angular momentum.
+  starPose(game){
     const p=game.puck;
-    this.trail.unshift({x:p.x,y:p.y});
-    if(this.trail.length>22)this.trail.pop();
+    if(game.state!=='goal'||!this.infall)return {x:p.x,y:p.y,scale:game.state==='over'?0:1};
+    const f=clamp((GOAL_TIME-game.timer)/FALL_TIME);
+    const a=this.infall.a+this.infall.spin*(2.1*f+3.2*f*f);
+    const r=this.infall.r*(1-f);
+    return {x:p.x+Math.cos(a)*r,y:p.y+Math.sin(a)*r,scale:1-f};
+  }
+  sample(game){
+    if(game.state!=='play'&&game.state!=='goal'){this.trail.length=0;return}
+    const p=game.puck,q=this.starPose(game);
+    if(!q.scale){this.trail.length=0;return}
+    this.trail.unshift(q);
+    if(this.trail.length>TRAIL_SAMPLES)this.trail.pop();
     this.angle+=Math.sign(p.vx||1)*Math.hypot(p.vx,p.vy)/23000;
+    if(game.state==='goal')this.angle+=this.infall.spin*.09;
+  }
+  // Draw the exact past path at fixed physics intervals. The trail has a
+  // maximum length as well as a lifetime, so fast returns stay legible.
+  drawTrail(scale){
+    let distance=0;
+    for(let k=1;k<this.trail.length;k++){
+      const p=this.trail[k-1],q=this.trail[k],dx=p.x-q.x,dy=p.y-q.y;
+      const length=Math.hypot(dx,dy);
+      distance+=length;
+      const fade=1-Math.max(k/TRAIL_SAMPLES,distance/300);
+      if(fade<=0||length>28)break;
+      const u=fade*scale;
+      const x=(p.x+q.x)/2,y=(p.y+q.y)/2,angle=Math.atan2(dy,dx);
+      const span=length*2.8+3;
+      this.particle(x,y,span*1.45,44*u+9,'#ff8b17',u*.38,angle);
+      this.particle(x,y,span,13*u+4,'#ffdf67',u*.93,angle);
+      if(k%3===0){
+        this.particle(q.x+Math.sin(k*26)*15,q.y+Math.cos(k*7)*15,6,6,'#fff3ae',u);
+      }
+    }
   }
   particle(x,y,w,h,tint,a,angle=0) {
     if(a<.01||this.count>=720)return;
@@ -159,13 +198,14 @@ export class Arena {
       ctx.translate(-500,-270);
     }
     this.count=0;
-    const p=game.puck,turn=this.vertical?PI/2:0;
+    const p=game.puck,star=this.starPose(game),turn=this.vertical?PI/2:0;
     this.sync(this.items[0]);
     for(let i=0;i<2;i++){
       const g=game.goal(i);
       const hole=this.holes[i],b=this.beams[i],pad=game.pads[i];
       this.flare[i]=Math.max(this.flare[i]-dt*3.8,0);
-      const scale=1+.014*Math.sin(t*3)+(game.state==='goal'&&p.x===g.x?this.flare[i]*.21:0);
+      const focus=game.state==='play'?clamp(1-Math.hypot(g.x-p.x,g.y-p.y)/345):0;
+      const scale=1+.014*Math.sin(t*3)+focus*.07+(game.state==='goal'&&p.x===g.x?this.flare[i]*.21:0);
       hole.x=g.x;hole.y=g.y;hole.w=hole.h=g.r*6*scale;
       hole.angle=turn+.055*Math.sin(t*1.6+i*PI);
       this.sync(hole);
@@ -177,8 +217,8 @@ export class Arena {
       const g=game.goal(i);
       for(let j=0;j<65;j++){
         let f=(j*.61803+t*(.27+(j%7)*.031))%1;
-        const a=j*5.47+(i?-1:1)*(t*.48+f*f*4);
-        const r=g.r*1.11+(1-f)**1.5*g.range*.58;
+        const a=j*5.47-t*.48-f*f*4;
+        const r=g.r*1.11+(1-f)**1.5*(86+g.r);
         const x=g.x+Math.cos(a)*r,y=g.y+Math.sin(a)*r;
         if(x<1||x>999||y<1||y>539)continue;
         this.particle(x,y,3+f*11,2+j%4,j%3?color[i]:ice[i],Math.sin(f*PI)*.9,a+PI/2);
@@ -195,12 +235,8 @@ export class Arena {
           this.particle(q.x,q.y,8,8,ice[side],1-k/path.length*.56);
         }
       }
-      for(let k=0;k<this.trail.length;k++){
-        const q=this.trail[k],u=1-k/this.trail.length;
-        this.particle(q.x,q.y,28*u+8,28*u+8,'#ffad1f',u*.43);
-        this.particle(q.x+Math.sin(k*26)*16,q.y+Math.cos(k*7)*14,5,5,'#ffed76',u*.9);
-      }
     }
+    this.drawTrail(star.scale);
     for(let k=this.parts.length-1;k>=0;k--){
       const o=this.parts[k];o.ttl-=dt;
       if(o.ttl<=0){this.parts.splice(k,1);continue}
@@ -208,11 +244,11 @@ export class Arena {
       const f=o.ttl/o.life;
       this.particle(o.x,o.y,26*f+3,5,o.color,f,o.angle);
     }
-    const scale=game.state==='goal'?clamp((game.timer-.83)/.27):game.state==='over'?0:1;
+    const scale=star.scale;
     if(scale){
       for(let n=0;n<22;n++){
         const a=n*2.39+t*.57,r=31+(n*47%33);
-        const x=p.x+r*Math.cos(a),y=p.y+r*Math.sin(a),f=.52+.48*Math.sin(t*3+n);
+        const x=star.x+r*Math.cos(a),y=star.y+r*Math.sin(a),f=.52+.48*Math.sin(t*3+n);
         this.particle(x,y,n%4===0?14:5,4,'#ffe661',f*scale);
         if(n%4===0)this.particle(x,y,3,18,'#fffbb4',f*scale);
       }
@@ -225,8 +261,8 @@ export class Arena {
     for(let pad of this.pads)this.sync(pad);
     const idle=game.state==='ready';
     const size=scale*(idle?1.18+Math.sin(t*2.2)*.035:1);
-    Object.assign(this.glow,{x:p.x,y:p.y,w:154*size,h:154*size,alpha:.78*scale});
-    Object.assign(this.star,{x:p.x,y:p.y,w:96*size,h:96*size,alpha:scale,
+    Object.assign(this.glow,{x:star.x,y:star.y,w:154*size,h:154*size,alpha:.78*scale});
+    Object.assign(this.star,{x:star.x,y:star.y,w:96*size,h:96*size,alpha:scale,
       angle:this.angle+turn+(idle?.085*Math.sin(t*1.6):0)});
     this.sync(this.glow);this.sync(this.star);
     this.renderer?.render(this.scene,this.cam);
